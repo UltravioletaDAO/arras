@@ -1,4 +1,4 @@
-# Arras on NEAR mainnet: the runbooks of v1 (H-3) and v2 (H-11)
+# Arras on NEAR mainnet: the runbooks of v1 (H-3), v2 (H-11) and v3
 
 This file holds the runbooks of the two escrow contracts and, in section 9, the deploy plan and the mainnet run of the
 payment-proof verifier that lets a payment of the Arras escrow contract at `v2.arras-escrow.near` serve as the proof of
@@ -9,6 +9,7 @@ an ERC-8004 rating:
 | [1](#1-what-goes-on-chain) to [7](#7-the-mainnet-run-2026-11-03) | Arras v1 (H-3) | `scripts/mainnet.sh` | `v1.arras-escrow.near`, deployed 2026-11-03 (section 7) |
 | [8](#8-arras-v2-on-mainnet-the-runbook-h-11) (8.1 to 8.9) | Arras v2 (H-11) | `scripts/mainnet-v2.sh` | `v2.arras-escrow.near`, rehearsed on testnet and deployed 2026-11-08 (8.8) |
 | [9](#9-the-payment-proof-verifier-erc-8004-the-plan) (9.1 to 9.6) | the payment-proof verifier | the commands of 9.3 | `payment-proof.arras-escrow.near`, deployed 2026-11-13 (9.6) |
+| [10](#10-arras-v3-on-mainnet-the-runbook-decisions-372-and-373) (10.1 to 10.8) | Arras v3: v2's wasm with the caps of decisions 372 and 373, and its verifier | `scripts/mainnet-v3.sh` | `v3.arras-escrow.near` and `payment-proof-v3.arras-escrow.near`, rehearsed on testnet 2026-12-17 (10.6), **not deployed** |
 
 v1's status: **deployed on 2026-11-03** (02:30:11Z to 02:32:30Z by the script's clock; block times 02:30:39Z to
 02:32:19Z), with the one command of section 4, after the testnet rehearsals of section 6. `v1.arras-escrow.near` has
@@ -902,3 +903,268 @@ Then, in the order of 8.9, the facilitator listed `v2.arras-escrow.near`, the ow
 and Execution Market started paying through v2 and rating with this verifier (8.9, steps 2 and 3;
 [EVIDENCE.md](EVIDENCE.md), section 8). The read-only checks of the verifier are in the README ("Check it yourself")
 and in EVIDENCE.md, section 8.
+
+## 10. Arras v3 on mainnet: the runbook (decisions 372 and 373)
+
+Status: **not deployed.** Rehearsed end to end on testnet on 2026-12-17 (10.6); c0der runs 10.4 on mainnet after the
+review of this PR.
+
+Why a v3: `v2.arras-escrow.near` has no keys and no `migrate`, and its `new` is its ceiling forever: `set_caps` and
+`update_operator` only lower a cap (`E42`). The owner's decisions raise the caps: **1,000 USDC per payment** (decision
+373, which settled the 100-or-1,000 question of decision 372), **10,000 USDC of global TVL** and **no cap per payer**,
+with the operator's ticket mandatory (decision 372). The only way is the same reviewed wasm in a new account with other
+`new` arguments: v3 is v2's code, byte for byte, and not a line of any contract changes. `scripts/mainnet-v3.sh` runs
+`scripts/mainnet-v2.sh` with v3's names (the script tells them apart by the name it was called with), so v3 keeps every
+guard of 8.4 and adds its own (10.4).
+
+### 10.1 What goes on chain
+
+| Fact | Value |
+|---|---|
+| Wasm | **v2's** (8.1): reproducible build of `ddc51211ed93973ec9eb537a85bac39367f6e763`, sha256 `1541525c4bf3494ae5025b00df6955698975a6f8c376002f0296ff93b4e4fa77` (base58 `2RyLHaUjZAXZzwEbnztZeJNB73wJqstjZpY7rtSVx44e`), 366,339 bytes |
+| Account | `v3.arras-escrow.near`, **new**: the parent creates it in `cuentas` with what the deploy needs (3.93 NEAR), its key goes to near-cli's legacy keychain and is deleted on chain by `sin-llaves` (it never goes to SSM) |
+| `new` | owner `owner.arras-escrow.near`, guardian `guardian.arras-escrow.near`, the native USDC, `tope_por_pago` **1,000 USDC** (`"1000000000"`, decision 373), `tope_tvl_global` **10,000 USDC** (`"10000000000"`, decision 372) |
+| Operator `em` | `tope_tvl_operador` **10,000 USDC** (= the global cap), `tope_tvl_por_payer` **10,000 USDC** (= the operator's: no cap per payer), `ticket_pubkey` **mandatory**; the rest as v2: fee 1300 bps, fee recipient `em-fees.arras-escrow.near`, `min_amount` 0.01 USDC, 0.02 NEAR of sponsorship per payer, a pool of 0.1 NEAR, capturer `em-capturer-v3.arras-escrow.near`, arbiter `em-arbiter-v3.arras-escrow.near`, a 7-day arbiter window |
+| Verifier | `payment-proof-v3.arras-escrow.near`: the wasm of 9.6 (`40eba87e9d4fb76e75e4292c9ea68feb07a58272`, sha256 `ea430d5fbb3bbe3b59adf5c2cd7010e00f295e6be5a37eee935c560c5431e5a0`, 125,345 bytes), `new({"escrow":"v3.arras-escrow.near"})`, 1.4 NEAR from the parent (9.4), no keys at the end. Each verifier trusts one escrow: v2's payments keep `payment-proof.arras-escrow.near` |
+
+**Why these operator values.**
+- **No cap per payer is `tope_tvl_por_payer` = `tope_tvl_operador`.** The contract has no "unlimited" value: the cap is
+  a number checked on every payment (`E08` per payer, then `E09` per operator, then `E10` global). Equal to the
+  operator's cap, it never refuses a payment that the operator's cap would let through.
+- **`tope_tvl_operador` = the global cap,** as in v1 and v2 (whose `em` had their global 1,000).
+- **v2's 20 USDC per payer would clash** with 1,000 per payment: every payment above 20 USDC would fail with `E08`.
+- **The ticket replaces the per-payer cap.** With a `ticket_pubkey`, every payment and every budget deposit in `em`
+  needs Execution Market's ed25519 signature (8.1): no stranger can fill `em`'s 10,000 USDC or drain its pool. The
+  script refuses to register `em` without a ticket (`ARRAS_V3_TICKET=no`) while `tope_tvl_por_payer` is not below
+  `tope_tvl_operador`. On v2 the owner removed the ticket on 2026-11-13 (8.9, step 3), when Execution Market did not
+  sign tickets; **on v3 the owner does not remove it without first lowering `tope_tvl_por_payer`** with
+  `update_operator` (lowering is allowed). So Execution Market has to sign tickets before it can pay through v3 (10.8).
+
+**Fixed on mainnet.** The caps live once, in `comun_topes v3` of `scripts/arras-comun.sh`, with the decisions next to
+them. On mainnet the script refuses to start if any of `ARRAS_TOPE_POR_PAGO`, `ARRAS_TOPE_TVL_GLOBAL`,
+`ARRAS_TOPE_TVL_OPERADOR`, `ARRAS_TOPE_TVL_POR_PAYER`, `ARRAS_FEE_BPS`, `ARRAS_MIN_AMOUNT`,
+`ARRAS_SPONSOR_MAX_POR_PAYER`, `ARRAS_OPERATOR_ID`, `ARRAS_FEE_RECIPIENT`, `ARRAS_V3_CAPTURER`, `ARRAS_V3_ARBITRO`,
+`ARRAS_V3_PAYMENT_PROOF`, `ARRAS_V3_VENTANA_ARBITRO` or `ARRAS_V3_TICKET` is set, even to the same value, or if
+`ARRAS_PADRE` is not `arras-escrow.near` (it names the owner and the guardian of `new`): whatever c0der types, v3's
+`new` and `em` are the ones above. What stays adjustable on mainnet is NEAR, as in v2 (v3's free reserve, `em`'s pool,
+the capturer's, the arbiter's and the verifier's NEAR and allowance), the smoke (its amounts and `ARRAS_V3_HUMO_*`), the
+hub (`ARRAS_FONDEO`, as in v2) and, for now, the wasm pins (`ARRAS_V2_REV`, `ARRAS_V2_WASM_SHA256`, `ARRAS_V3_PP_*`: the
+tests use them; this PR proposes to lock them on mainnet). Testnet takes them all (rehearsals). Cases V3D to V3D4 and
+V3D9 of `scripts/test_mainnet.sh` bind the dry run's `new` and `register_operator` arguments to these numbers and refuse
+the variables, and V3R01 checks the state of the test chain after a real `todo`.
+
+### 10.2 Accounts, signers and keys
+
+| Role | Account | Exists? | NEAR | Key at the end | Name in SSM |
+|---|---|---|---|---|---|
+| Hub (funding) | `fe0a574258f8277099875e46d4ca0043cdb6274ff2501b375a0d3d64bc211079` | yes | sends what the parent lacks | FullAccess | `/arras/mainnet/fondeo` (already there) |
+| Parent | `arras-escrow.near` | yes | creates v3, the capturer, the arbiter, the smoke's accounts and the verifier | FullAccess | `/arras/mainnet/padre` (already there) |
+| Contract v3 | `v3.arras-escrow.near` | **new** | 3.93: code + state + a 0.25 free reserve + gas | **none** | none (near-cli's legacy keychain until `sin-llaves`) |
+| Owner / guardian | `owner.arras-escrow.near` / `guardian.arras-escrow.near` | yes | - | FullAccess | `/arras/mainnet/owner` (already there) |
+| Capturer of `em` in v3 | `em-capturer-v3.arras-escrow.near` | **new** | 0.15 | **only** a FunctionCall key: receiver v3, `release, refund, withdraw_for`, allowance 0.15 | `/arras/mainnet/em-capturer-v3` |
+| Arbiter of `em` in v3 | `em-arbiter-v3.arras-escrow.near` | **new** | 0.1 | **only** a FunctionCall key: receiver v3, `resolve_dispute`, allowance 0.1 | `/arras/mainnet/em-arbiter-v3` |
+| Fee recipient | `em-fees.arras-escrow.near` | yes (v1's, registered in USDC) | - | FullAccess | `/arras/mainnet/em-fees` (already there) |
+| Operator ticket | an ed25519 key, not an account | **new** | - | - | `/arras/mainnet/em-ticket-v3` |
+| Smoke: the agent / the worker | `agent-v3.arras-escrow.near` / `worker-v3.arras-escrow.near` | **new** (smoke) | 0.06 / 0.01 | the agent **only** a FunctionCall key (`authorize_from_budget` on v3); the worker FullAccess | `/arras/mainnet/humo-agente-v3` / `/arras/mainnet/humo-worker-v3` |
+| Verifier | `payment-proof-v3.arras-escrow.near` | **new** | 1.4 | **none** | none (legacy keychain until its keys are deleted) |
+
+Each contract has its own capturer and arbiter (8.2: a FunctionCall key names one receiver, and the facilitator's gate
+reads `get_operator("em").capturers` of each contract). The variables of v3's accounts and operator are `ARRAS_V3_*`
+(`ARRAS_V3_POOL`, `ARRAS_V3_HUMO_AGENTE`, ...; the header of `scripts/mainnet-v3.sh` lists them, and 10.1 the ones
+mainnet refuses); an `ARRAS_V2_*` of those, or v2's `ARRAS_HUMO_AGENTE` and `ARRAS_HUMO_WORKER`, aborts in v3, so that
+a value meant for v2 is never applied to v3 or silently ignored. No account of v2 (`v2.`, `em-capturer-v2.`,
+`em-arbiter-v2.`, `agent-v2.`, `worker-v2.` and `payment-proof.arras-escrow.near`) can take a role in v3. v2's accounts
+are not touched, and its reserve key (`/arras/mainnet/v2-reserva`) is never read.
+
+### 10.3 How much NEAR, exactly
+
+`scripts/mainnet-v3.sh plan`, the dry run for mainnet (the worst case: v3 not created, the parent with no free NEAR):
+
+| Step | What | NEAR from the hub |
+|---|---|---|
+| `fondeo` | parent: create v3 (wasm 366,339 + state 1,000 bytes + free reserve 0.25 + gas = 3.93), the capturer (0.15) and the arbiter (0.1), 0.01 per creation | 4.21000 |
+| `fondeo` | gas of the hub's transfers | 0.00100 |
+| `usdc` | `storage_deposit` of v3 in USDC | 0.00225 |
+| `operador` | sponsorship pool of `em` in v3 | 0.10100 |
+| **`todo`** | | **4.31425** |
+| `humo` | the same items as 8.3 | 0.27925 |
+| `payment-proof` | parent: create the verifier (1.4, 9.4) + 0.01, plus the transfer | 1.41100 |
+| **total** | | **6.00450** |
+
+It is v2's budget (8.3) plus the verifier (9.4), with v3's 3.93 created by the parent instead of topped up by the hub
+(v2 had its reserve account with 0.1). The real `plan` reads the live balances and prints `OK: alcanza; sobran X NEAR`
+or the exact shortfall (`FALTA: ...`): whatever the parent holds free comes off. The smoke also needs **0.20 USDC** in
+the hub (two payments of 0.10 with a ticket; it spends 0.10 net: 0.087 to the worker and 0.013 to the fee recipient,
+the disputed 0.10 comes back). The testnet rehearsal (10.6) measured what stayed where.
+
+### 10.4 The sequence (c0der, on the Mac)
+
+`tope_por_pago` is **1,000 USDC** (`1000000000`) and nothing in this sequence sets it: it is in the script (10.1). Every
+real step needs the private mainnet RPC in `ARRAS_RPC` (read from SSM into the process, never printed or typed) and
+near-cli's mainnet connection pointed at that same RPC, because the transactions go through near-cli's config (8.4).
+
+```bash
+git checkout <the merge of this PR> && git status --short           # a clean checkout: prints nothing
+scripts/mainnet-v3.sh plan
+#   -> "new: tope_por_pago 1000000000, tope_tvl_global 10000000000 (unidades de 6 decimales; los de las decisiones 372 y 373)"
+#   -> "operador em: fee_bps 1300, min_amount 10000, tope_tvl_operador 10000000000, tope_tvl_por_payer 10000000000,
+#       sponsor_max_por_payer 20000000000000000000000 yocto, pool 0.1 NEAR, ticket si"
+#   -> "= total     todo + humo + payment-proof    6.00450 NEAR"
+scripts/mainnet-v3.sh todo                                          # dry run of the whole sequence: every command, nothing executed
+#   -> "create-account fund-myself v3.arras-escrow.near 3.930 NEAR", the `new` with "tope_por_pago":"1000000000",
+#      "tope_tvl_global":"10000000000", the register_operator with "tope_tvl_operador":"10000000000",
+#      "tope_tvl_por_payer":"10000000000" and "ticket_pubkey"
+scripts/mainnet-v3.sh wasm                                          # the two pinned wasm (Docker; it skips a file already on the pin)
+#   -> "sha256 1541525c4bf3494ae5025b00df6955698975a6f8c376002f0296ff93b4e4fa77, rev ddc51211ed93973ec9eb537a85bac39367f6e763 (= pines)"
+#   -> "sha256 ea430d5fbb3bbe3b59adf5c2cd7010e00f295e6be5a37eee935c560c5431e5a0, rev 40eba87e9d4fb76e75e4292c9ea68feb07a58272 (= pines)"
+ARRAS_RPC=$(aws ssm get-parameter --region us-east-2 --with-decryption --name "<the SSM parameter of the private mainnet RPC>" --query Parameter.Value --output text) && export ARRAS_RPC
+export ARRAS_KMS_KEY=<Arras KMS key>                                # the KMS key of the SSM uploads (mandatory in any real run)
+python3 -I -c 'import os, pathlib, tomllib; c = tomllib.loads((pathlib.Path.home() / "Library/Application Support/near-cli/config.toml").read_text()); print("near-cli mainnet = ARRAS_RPC" if c["network_connection"]["mainnet"]["rpc_url"].rstrip("/") == os.environ["ARRAS_RPC"].rstrip("/") else "DISTINTO: stop")'
+#   -> "near-cli mainnet = ARRAS_RPC" (it prints neither URL); anything else: stop and point near-cli's mainnet connection at it
+scripts/mainnet-v3.sh --mainnet-ok plan
+#   -> "OK: alcanza; sobran <X> NEAR" (otherwise "FALTA: ..." and the hub needs that much more) and the hub's USDC >= 200000
+scripts/mainnet-v3.sh --mainnet-ok todo                             # fondeo, cuentas, usdc, deploy, operador, capturer, arbitro,
+                                                                    # sin-llaves, verificar, secretos, enlaces
+#   -> "OK: get_config de v3.arras-escrow.near = arras-v2, owner owner.arras-escrow.near, guardian guardian.arras-escrow.near,
+#       token 17208628f84f5d6ad33f0da3bbbeb27ffcb398eac501a31bd6ad2011e36133a1, topes 1000000000 / 10000000000, sin pausa"
+#   -> "OK: operador em = {... "tope_tvl_operador":"10000000000", ... "tope_tvl_por_payer":"10000000000", ... "ticket_pubkey":"ed25519:..."}"
+#   -> "OK: NEP-330 de v3.arras-escrow.near: git+https://github.com/UltravioletaDAO/arras?rev=ddc51211ed93973ec9eb537a85bac39367f6e763"
+#   -> "OK: view_access_key_list de v3.arras-escrow.near vacio (nadie puede redesplegar ni tocar la cuenta del contrato)"
+#   -> the `secretos` lines: em-capturer-v3, em-arbiter-v3 and em-ticket-v3 to SSM; the dead keys (v3's own) only rm
+#   run them (each: upload to SSM && compare && rm)
+scripts/mainnet-v3.sh --mainnet-ok humo                             # the smoke: 0.20 budget with a ticket, a 0.10 payment, a 0.10 dispute
+#   -> "OK: pago <id> Released; claimable worker 87000, fee_recipient 13000", the dispute returned 100000 to the hub,
+#      and the `secretos` lines of the agent's and the worker's keys: run them
+scripts/mainnet-v3.sh --mainnet-ok payment-proof                    # the verifier, its smoke on the two payments, then no keys
+#   -> "OK: get_config de payment-proof-v3.arras-escrow.near = {"contract":"erc8004-arras-verifier","escrow":"v3.arras-escrow.near",...}"
+#   -> "OK: verify_feedback_proof(<hub>, <payment>) = {"context":"em","counterparty":"worker-v3.arras-escrow.near","role":"receiver","weight":"100000"}"
+#   -> "OK: verify_feedback_proof(<hub>, <dispute>) falla con ERC8004_ARV_E13"
+#   -> "OK: view_access_key_list de payment-proof-v3.arras-escrow.near vacio"
+scripts/mainnet-v3.sh --mainnet-ok verificar && scripts/mainnet-v3.sh --mainnet-ok enlaces
+#   -> every line of `todo`'s check again, plus "OK: payment-proof-v3.arras-escrow.near con la wasm del pin (...), sin llaves,
+#      escrow v3.arras-escrow.near"; `enlaces` prints the explorer link of every transaction and
+#      NEAR_ESCROW_CONTRACTS_MAINNET=v1.arras-escrow.near,v2.arras-escrow.near,v3.arras-escrow.near (for 10.8, not now)
+```
+
+The steps are idempotent and also run one by one (`fondeo`, `cuentas`, ... `humo-pago`, `humo-disputa`,
+`payment-proof`); after a failure, the same command picks up where the chain is (rehearsed: 10.6). `payment-proof`
+runs after `humo` because its smoke is the smoke's two payments: before deleting its key it checks that the released
+payment returns the other party and that the disputed one (`released` 0) fails with `ERC8004_ARV_E13`; if either
+answer differs, the key stays.
+
+What v3 refuses on top of 8.4 (tests in `scripts/test_mainnet.sh`, section v3; its real cases need OpenSSL 3, and
+without it the suite fails unless `ARRAS_TEST_SIN_OPENSSL=1`): on mainnet any cap, account (but the smoke's) or operator
+variable and another parent (10.1); `em` without a ticket and without a cap per payer; an `ARRAS_V2_*` account or
+operator variable, or v2's smoke accounts; any account of v2, or the verifier, in another role; a verifier that is not a
+direct child of the parent; looking for v3's or the verifier's key anywhere but near-cli's legacy keychain (they never
+go to SSM); creating v3 without the pinned wasm on disk; deploying into a v3 that `cuentas` did not create; the verifier
+before the smoke, while v3 still has a key or another code, with a smoke payment already compacted, over an account with
+other code, from a wasm off its pin, with a `get_config` that trusts another escrow, or without its two smoke answers.
+Once the verifier is done (the pin, no keys), `payment-proof` only checks it, even after the smoke's payments are
+compacted.
+
+### 10.5 Check it afterwards (anyone, read-only)
+
+```bash
+near contract call-function as-read-only v3.arras-escrow.near get_config json-args '{}' network-config mainnet now
+#   -> "version": "arras-v2", "owner": "owner.arras-escrow.near", "guardian": "guardian.arras-escrow.near",
+#      "token": the native USDC of 10.1 (17208628...33a1),
+#      "tope_por_pago": "1000000000", "tope_tvl_global": "10000000000", "paused": false
+near contract call-function as-read-only v3.arras-escrow.near get_operator json-args '{"operator_id":"em"}' network-config mainnet now
+#   -> "capturers": ["em-capturer-v3.arras-escrow.near"], "fee_bps": 1300, "fee_recipient": "em-fees.arras-escrow.near",
+#      "min_amount": "10000", "tope_tvl_operador": "10000000000", "tope_tvl_por_payer": "10000000000",
+#      "arbiter": "em-arbiter-v3.arras-escrow.near", "arbiter_window_ns": "604800000000000", "ticket_pubkey": "ed25519:..."
+near account list-keys v3.arras-escrow.near network-config mainnet now                 # -> an empty table
+near account list-keys payment-proof-v3.arras-escrow.near network-config mainnet now   # -> an empty table
+near contract call-function as-read-only payment-proof-v3.arras-escrow.near get_config json-args '{}' network-config mainnet now
+#   -> {"contract":"erc8004-arras-verifier","escrow":"v3.arras-escrow.near","min_gas_verify":"25000000000000",
+#       "gas_get_payment":"10000000000000","gas_on_payment":"10000000000000"}
+near account view-account-summary v3.arras-escrow.near network-config mainnet now
+#   -> "Local Contract (SHA-256 checksum hex)" 1541525c4bf3494ae5025b00df6955698975a6f8c376002f0296ff93b4e4fa77 and no access keys
+```
+
+Through the RPC, `view_access_key_list` of both accounts answers `"keys": []`. `scripts/mainnet-v3.sh --mainnet-ok
+verificar` reads all of this and stops at the first difference.
+
+### 10.6 Testnet rehearsal (2026-12-17): `v3.arras-escrow-1102.testnet`
+
+The whole of 10.4 with `scripts/mainnet-v3.sh --testnet-ok` on 2026-12-17 (03:55:12Z to 04:39:20Z by the script's
+clock), on the testnet layout of 6.1 (`arras-escrow-1102.testnet`: v1, owner, guardian and `em-fees` already there,
+`v2.` its reserve) with Circle's testnet USDC and the mainnet defaults, caps included: `plan`, `todo`, `humo`,
+`payment-proof`, `verificar`, `enlaces`. The funding account (`904e38d0...ccee`, the key file of the rehearsal through
+`ARRAS_FONDEO_ARCHIVO`) received 9.9 NEAR from a faucet account
+([`5gXbtnU5...`](https://testnet.nearblocks.io/txns/5gXbtnU5vBiqAjQwv3oy3vVrdbSDVsEbC5kdFsh22XuK)) and 0.5 USDC from
+`payer-demo.arras-dev.testnet` ([`4MHuASqJ...`](https://testnet.nearblocks.io/txns/4MHuASqJQSgj1xRyvtwqFdFRoigeBQhnCZpti6fjUa5x)).
+
+The public testnet RPC rate-limited near-cli's sends ("this client has exceeded the rate limit") about every third
+transaction: the rehearsal pointed near-cli's testnet connection at the non-archival `rpc.testnet.fastnear.com` and
+reran the stopped step after a pause (10 stops: four in the steps of `todo`, six in `humo`); every rerun picked up where
+the chain was, and the 36 transactions below are each step once. Three `add-key` attempts that the RPC refused left
+their new key files in the keychain without reaching the chain: `secretos` lists them as dead (`rm` only). On mainnet
+the transactions go through the private RPC (10.4), not this one. A second `todo`, `humo` and `payment-proof` at the end
+sent no transaction (36 before and after; the first of those `todo` reruns exited 1 with its log lost, and the next one
+exited 0).
+
+| Step | Transaction |
+|---|---|
+| `fondeo`: hub -> parent (v3, capturer and arbiter) | [`Bp4q2wVL...`](https://testnet.nearblocks.io/txns/Bp4q2wVLRgtNwV6HSJJmkMFRDzBWMfSF6FWBQt4CAYDF) |
+| `cuentas`: **v3, created by the parent with 3.93** / capturer / arbiter | [`Ddb5WEY7...`](https://testnet.nearblocks.io/txns/Ddb5WEY7baa4eFijWXmWsbob4zWLXGwGn9jV5HK746ZG) / [`AsC4h5M8...`](https://testnet.nearblocks.io/txns/AsC4h5M8xDCojqwLXwPsmxz2gDNpqaTbMAQLNq4G957R) / [`BmuvcVjG...`](https://testnet.nearblocks.io/txns/BmuvcVjGNYq6qPQGfdMDaGNge8VsL3oFM2J5SLNqDxnT) |
+| `usdc`: v3 | [`7GDyfpgj...`](https://testnet.nearblocks.io/txns/7GDyfpgjeF8BQ1CJNg8aEEi81MiDPGGQgepGBuH6udrc) |
+| **deploy + private `new`** (1,000 / 10,000 USDC) | [`2H6XLK4J...`](https://testnet.nearblocks.io/txns/2H6XLK4JGH2MzsmFoPPBzLo7bEbTgbqRH5EnuG6NESG6) |
+| **`register_operator em`** (10,000 / 10,000, ticket) / pool | [`5DbknDFq...`](https://testnet.nearblocks.io/txns/5DbknDFqeA8gtREseeC83XyFHLmsXwNXbKNPHyM1wtQ4) / [`2rcXXTNh...`](https://testnet.nearblocks.io/txns/2rcXXTNhQwcXNbJxv9vR1EtHjqd25Yhq39JpDJxdrfsG) |
+| capturer: FunctionCall key / full-access deleted | [`4v61HKhe...`](https://testnet.nearblocks.io/txns/4v61HKheYi7bQXNT7P4Vwcgz2TwPkEpxj6NJMjTGeEzP) / [`EftrZeTZ...`](https://testnet.nearblocks.io/txns/EftrZeTZNfMt9HhorS4GJPuFki8MiwHwKeFYhLzyfDiw) |
+| arbiter: FunctionCall key / full-access deleted | [`3RiX6gV5...`](https://testnet.nearblocks.io/txns/3RiX6gV51uZUx7C49znVKBAepr1dkBhQPmvEoSTB1gT2) / [`3fYEY3Ng...`](https://testnet.nearblocks.io/txns/3fYEY3NgE1CVAuZiXk99KLN8qN92aJxgHSEyk9gZxqRR) |
+| **all keys of v3 deleted** | [`EYonPtMw...`](https://testnet.nearblocks.io/txns/EYonPtMwigtmq5tKpxuA8FyWwDHW4HkrTwUxRXHHtPk3) |
+| smoke: parent funded / agent / worker / agent's FunctionCall key / its full-access deleted / worker's USDC storage | [`3sKY1umE...`](https://testnet.nearblocks.io/txns/3sKY1umED4Tu8fhMacBUdiC5ZZci9ksyVogvtCBgBe4e) / [`9RK8YnPy...`](https://testnet.nearblocks.io/txns/9RK8YnPyj54UktLLzHoXoBBrXpgXtvXfeLAkizBxKv4u) / [`3a8cVmiL...`](https://testnet.nearblocks.io/txns/3a8cVmiLrKWeFMrUsnz4huPfZmNh1PdER3gxaJmXkjaw) / [`5HJbGkff...`](https://testnet.nearblocks.io/txns/5HJbGkffJY7v1HKVryp1SzDM7cVH4SsVvs4LkS6ir18V) / [`4KDvk1E3...`](https://testnet.nearblocks.io/txns/4KDvk1E3t8TMrPzwZchUjHgXLSHbBtgZdh4QYJD5vyi3) / [`H7G4VbM7...`](https://testnet.nearblocks.io/txns/H7G4VbM7wnzRsQosUd3RJVuxWvTEqCp5qhA3jLemvjZQ) |
+| smoke: the hub's NEP-145 deposit / **the budget, 0.20 USDC with the operator's ticket** | [`EQgfszcf...`](https://testnet.nearblocks.io/txns/EQgfszcfF4rzBgeTB25Ton69aARWaurwNEtWQTPTwEun) / [`6tC9LuEg...`](https://testnet.nearblocks.io/txns/6tC9LuEgnpwhfs7hTQwo6M9aPtSWi4T1MnJYxnqSNmrM) |
+| smoke, payment `DBqjLDiK...`: **the agent's 0.10 `authorize_from_budget` with a ticket** / release / `withdraw_for` worker (0.087) / fee recipient (0.013) | [`7cmLeXk2...`](https://testnet.nearblocks.io/txns/7cmLeXk2sni6GoMuTc8Y36F52n57Y8neaRh5bwQgaxSw) / [`6e9MW5x1...`](https://testnet.nearblocks.io/txns/6e9MW5x1uvTJafojJJstyJk8dML5Xb39JNd1ErkLHXeM) / [`HkEjK2Fs...`](https://testnet.nearblocks.io/txns/HkEjK2FsFv2dEQ5egZ4TKHr1yw2FrVJ78dVXpom9VRsZ) / [`3PaM6Kmr...`](https://testnet.nearblocks.io/txns/3PaM6KmrxwAhZWUSDmDshuKREpy3B4zRTZbszzXqucNi) |
+| smoke, payment `8GXxb3C3...`: the agent's 0.10 / **the payer opens a dispute** / **the arbiter returns all of it** / `withdraw_for` the payer (0.10) | [`9hr2R7iW...`](https://testnet.nearblocks.io/txns/9hr2R7iWveGa4xXtkhcRSqykmWUtvHa6UrjUoskhpd4U) / [`2P5uPxfw...`](https://testnet.nearblocks.io/txns/2P5uPxfwyG42Rm9fTtUBT3mdtNfFVrFDbL13jYgqQjy2) / [`7QJQKoEN...`](https://testnet.nearblocks.io/txns/7QJQKoEN4SdbVAjjmXqeUx6QT1CABjNT4cw6tiFTPhrC) / [`AKd3n2h3...`](https://testnet.nearblocks.io/txns/AKd3n2h3zB8ctp1ivnc9nepRErz4WMM5b3fPPpwJjyHA) |
+| smoke: `revoke_agent` / `storage_withdraw` | [`BtD7365S...`](https://testnet.nearblocks.io/txns/BtD7365SpJm9kRaQ9r6frGNtaZJzbhCme2RdEL6QFQiy) / [`EYdu7RCM...`](https://testnet.nearblocks.io/txns/EYdu7RCMM7xFEdcyD964oAFLRRubwRMnm2Hw2zUkCNcG) |
+| `payment-proof`: parent funded / **the verifier** / **deploy + private `new({"escrow":"v3.arras-escrow-1102.testnet"})`** | [`35bRfnbu...`](https://testnet.nearblocks.io/txns/35bRfnbuLM2Hi7YSJzbjfPTSwk6WerLezLmrt712srKB) / [`8MaGNPsr...`](https://testnet.nearblocks.io/txns/8MaGNPsrwahE35ktVw4PyAdkrcmsvdBMhj5pcsnPBEGu) / [`DyUXMU2U...`](https://testnet.nearblocks.io/txns/DyUXMU2UvHWtUGwkzJgQMihu1TK3efJTXAEyZuHxM63L) |
+| `payment-proof`: `verify_feedback_proof` of `DBqjLDiK...` / **all keys of the verifier deleted** | [`G4VUT93L...`](https://testnet.nearblocks.io/txns/G4VUT93LbypKfkptE9AXAFBY3jFHsB8JmFqQ4b9uQm29) / [`BCbiL1y9...`](https://testnet.nearblocks.io/txns/BCbiL1y9fX2c1dTRDA6t7NyLLfphAVphRENtf7aN1Nwg) |
+
+What the script read on chain at the end (`verificar`), and what anyone can read:
+
+- `v3.arras-escrow-1102.testnet`: code `1541525c...fa77` (= the pin; `code_hash` `2RyLHaUj...`), NEP-330
+  `git+https://github.com/UltravioletaDAO/arras?rev=ddc51211ed93973ec9eb537a85bac39367f6e763`, **no access keys**;
+- `get_config`: `{"version":"arras-v2","owner":"owner.arras-escrow-1102.testnet","guardian":"guardian.arras-escrow-1102.testnet","paused":false,"token":"3e2210e1...b8af","tope_por_pago":"1000000000","tope_tvl_global":"10000000000",...}`;
+- `get_operator("em")`: `"capturers":["em-capturer-v3.arras-escrow-1102.testnet"]`, `"fee_bps":1300`,
+  `"fee_recipient":"em-fees.arras-escrow-1102.testnet"`, `"min_amount":"10000"`, `"tope_tvl_operador":"10000000000"`,
+  `"tope_tvl_por_payer":"10000000000"`, `"sponsor_pool":"100000000000000000000000"`,
+  `"sponsor_max_por_payer":"20000000000000000000000"`, `"arbiter":"em-arbiter-v3.arras-escrow-1102.testnet"`,
+  `"arbiter_window_ns":"604800000000000"`, `"ticket_pubkey":"ed25519:6yud1RiUtGkCvHacrUa3FBypTRcaSE2Mw7GBtjeEacje"`;
+- the capturer and the arbiter: one key each, their FunctionCall key for v3; `get_storage_health` `ok: true`;
+- `payment-proof-v3.arras-escrow-1102.testnet`: code `ea430d5f...e5a0` (= the pin), NEP-330 `rev=40eba87...`,
+  `get_config` `{"contract":"erc8004-arras-verifier","escrow":"v3.arras-escrow-1102.testnet",...}`, **no access keys**;
+  its smoke: `verify_feedback_proof(<hub>, DBqjLDiK...)` returned
+  `{"context":"em","counterparty":"worker-v3.arras-escrow-1102.testnet","role":"receiver","weight":"100000"}`, and
+  `verify_feedback_proof(<hub>, 8GXxb3C3...)` failed with `ERC8004_ARV_E13: el pago no libero plata (released == 0)`.
+
+Balances at the end: the hub 4.52160 NEAR (from 10.27255: `todo`, the smoke and the verifier cost it 5.75095, under the
+5.93250 that the real `plan` asked for, which counted the parent's 0.07 free) and 0.40 USDC (the smoke cost it 0.10 net);
+v3 4.04669 NEAR, 3.69174 of them storage (369,174 bytes); the verifier 1.39785 NEAR, 1.25522 of them storage
+(125,522 bytes); the capturer 0.14755, the arbiter 0.09963.
+
+### 10.7 If a step fails, and how to undo it
+
+As 8.7, with v3's names, and two differences: until `sin-llaves`, v3's own key is in near-cli's legacy keychain (not in
+SSM), so `delete-account v3.arras-escrow.near beneficiary <hub>`, signed with it, returns all of v3's NEAR; and until
+`payment-proof` deletes its key, `delete-account payment-proof-v3.arras-escrow.near beneficiary arras-escrow.near`
+returns the verifier's 1.4. After `sin-llaves` there is no undo: pause with the guardian, lower the caps with the owner
+(`set_caps`, `update_operator`), and deploy another version in another account.
+
+### 10.8 Order with the facilitator and Execution Market
+
+The deploy changes nothing for anyone: v3 holds no payment until a consumer points at it. After 10.4, in this order
+(outside this PR):
+
+1. **x402-rs:** `NEAR_ESCROW_CONTRACTS_MAINNET=v1.arras-escrow.near,v2.arras-escrow.near,v3.arras-escrow.near`; its
+   lifecycle gate reads `get_operator("em").capturers` on v3: `["em-capturer-v3.arras-escrow.near"]`. Its key is
+   `/arras/mainnet/em-capturer-v3` (a FunctionCall key for v3 only: v2's capturer key fails on v3), with the same
+   amounts as v2's (0.15 NEAR of balance and allowance; 8.9, step 2).
+2. **The SDKs and Execution Market's verifier map:** a payment of `v3.arras-escrow.near` is rated with
+   `payment-proof-v3.arras-escrow.near` (9.5: one verifier per escrow; the other answers `E12`).
+3. **Execution Market:** `escrow_contract` `v3.arras-escrow.near`, `operator_id` `em`, the capturer key from
+   `/arras/mainnet/em-capturer-v3`, and **tickets signed with `/arras/mainnet/em-ticket-v3`** on every payment and
+   budget deposit (SDK, vectors T-1/T-2): without them `em` refuses every payment on v3 (10.1). v2 keeps working as it
+   does, for what is already there and within its caps.
