@@ -8,7 +8,9 @@ tests es lo que el script tiene que respetar:
   falta: FullAccess para todo salvo una llamada sin deposito a un metodo y un receiver de una FunctionCall key;
 - el deploy exige saldo para el storage del codigo; el contrato v2 (cualquier cuenta con codigo) aplica lo minimo del
   ciclo de vida (operador, presupuesto, pagos, disputa, retiros) y verifica el ticket del operador con OpenSSL 3;
-- el token USDC (la cuenta de la red) registra cuentas y mueve saldos.
+- el token USDC (la cuenta de la red) registra cuentas y mueve saldos;
+- un deploy con `new({"escrow": ...})` es el verificador ERC-8004 de v3 (erc8004-payment-proof): `verify_feedback_proof`
+  lee el pago del escrow y devuelve la otra parte, o falla con ERC8004_ARV_E13 si no libero nada.
 
 No es el contrato: los numeros finos (gas, storage exacto) se miden en el ensayo de testnet.
 """
@@ -30,6 +32,7 @@ USDC = {
     "testnet": "3e2210e1184b45b64c8a434c0a7e7b23cc04ea7eb7a6c3c32520d03d4afcb8af",
 }
 ESTADO_CONTRATO = 1300  # bytes de estado que suma el deploy (aprox.)
+ESTADO_VERIFICADOR = 169  # el del verificador payment-proof (docs/MAINNET.md 9.4)
 GAS = 10**21  # 0,001 NEAR por tx
 
 
@@ -265,6 +268,30 @@ def llamar_contrato(c, cid, k, signer, m, j, dep):
         falla(f"metodo desconocido {m}")
 
 
+def verificar_prueba(c, ver, m, j):
+    """verify_feedback_proof del verificador: como erc8004-payment-proof (sin E11 ni E16), sobre el pago del escrow.
+    Imprime el valor de retorno como near-cli (en varias lineas), o falla con el panic del contrato."""
+    if m != "verify_feedback_proof":
+        falla(f"MethodNotFound {m}")
+    p = cuenta(c, ver["escrow"]).get("contrato", {}).get("payments", {}).get(j["proof"])
+    stub = os.environ["STUB"]
+    if p is None:
+        falla("Smart contract panicked: ERC8004_ARV_E12: el pago no existe en el escrow")
+    # $STUB/e13-no: un verificador que no rechaza lo que no libero nada (para la guarda de su humo).
+    if int(p["released"]) == 0 and not os.path.exists(os.path.join(stub, "e13-no")):
+        falla("Smart contract panicked: ERC8004_ARV_E13: el pago no libero plata (released == 0)")
+    if j["client"] == p["payer"]:
+        otra, rol = p["receiver"], "receiver"
+    elif j["client"] == p["receiver"]:
+        otra, rol = p["payer"], "payer"
+    else:
+        falla("Smart contract panicked: ERC8004_ARV_E15: el cliente no es parte del pago")
+    print("Function execution return value (printed to stdout):")
+    # $STUB/verificador-roto: devuelve otro peso (para la guarda de su humo).
+    peso = "1" if os.path.exists(os.path.join(stub, "verificador-roto")) else p["released"]
+    print(json.dumps({"counterparty": otra, "role": rol, "context": p["operator_id"], "weight": peso}, indent=2))
+
+
 def aplicar(argv):
     c = leer()
     red = c["chain_id"]
@@ -315,12 +342,17 @@ def aplicar(argv):
         if s["code"] != "0" * 64:
             falla("ya tiene codigo")
         w = open(wasm, "rb").read()
-        storage = s["storage"] + len(w) + ESTADO_CONTRATO
+        nuevo = json.loads(a[a.index("json-args") + 1])
+        verificador = "escrow" in nuevo
+        storage = s["storage"] + len(w) + (ESTADO_VERIFICADOR if verificador else ESTADO_CONTRATO)
         if int(s["amount"]) - GAS < storage * 10**19:
             falla("LackBalanceForState")
         s.update(code=hashlib.sha256(w).hexdigest(), storage=storage, amount=str(int(s["amount"]) - GAS))
-        nuevo = json.loads(a[a.index("json-args") + 1])
         rev = re.search(rb"rev=([0-9a-f]{40})", w)
+        if verificador:
+            s["verificador"] = {"escrow": nuevo["escrow"], "rev": rev.group(1).decode() if rev else ""}
+            guardar(c)
+            return
         s["contrato"] = {
             "config": {"version": "arras-v2", "owner": nuevo["owner"], "guardian": nuevo["guardian"], "paused": False,
                        "token": nuevo["token"], "tope_por_pago": nuevo["tope_por_pago"],
@@ -358,6 +390,8 @@ def aplicar(argv):
                     print("Log: arras:rechazo (el token devuelve todo)")
             else:
                 falla(f"usdc: metodo {m}")
+        elif cuenta(c, dest).get("verificador") is not None:
+            verificar_prueba(c, cuenta(c, dest)["verificador"], m, j)
         else:
             k = cuenta(c, dest).get("contrato")
             if k is None:
@@ -380,6 +414,15 @@ def vista(c, cid, m, j):
             return {"total": "1250000000000000000000", "available": "0"} if j["account_id"] in c["usdc"]["registradas"] else None
         if m == "ft_balance_of":
             return c["usdc"]["saldos"].get(j["account_id"], "0")
+    ver = c["cuentas"].get(cid, {}).get("verificador")
+    if ver is not None:
+        if m == "get_config":
+            return {"contract": "erc8004-arras-verifier", "escrow": ver["escrow"], "min_gas_verify": "25000000000000",
+                    "gas_get_payment": "10000000000000", "gas_on_payment": "10000000000000"}
+        if m == "contract_source_metadata":
+            return {"version": "0.1.0", "link": "https://github.com/UltravioletaDAO/arras/tree/" + ver["rev"],
+                    "build_info": {"source_code_snapshot": "git+https://github.com/UltravioletaDAO/arras?rev=" + ver["rev"]}}
+        raise KeyError(f"MethodNotFound {m}")
     k = c["cuentas"].get(cid, {}).get("contrato")
     if k is None:
         raise KeyError("CodeDoesNotExist")

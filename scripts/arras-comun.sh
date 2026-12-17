@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Lo comun de scripts/mainnet.sh (Arras v1) y scripts/mainnet-v2.sh (Arras v2), movido tal cual desde mainnet.sh para
+# Lo comun de scripts/mainnet.sh (Arras v1) y scripts/mainnet-v2.sh (Arras v2, y v3 por scripts/mainnet-v3.sh), movido tal cual desde mainnet.sh para
 # no duplicarlo: argumentos y banderas, la red, el modo (en seco o real), las reglas de cuentas, los topes, las
 # transacciones de near, las lecturas por RPC, la wasm pineada, las llaves por un pipe, la linea de cada secreto y la
 # preparacion del modo real. Se carga con `.` desde los dos scripts; solo define funciones y el trap de `die`.
@@ -98,24 +98,45 @@ entero() { [[ $2 =~ ^(0|[1-9][0-9]{0,14})$ ]] || die "$1='$2' tiene que ser un e
 yocto_valido() { [[ $2 =~ ^(0|[1-9][0-9]{0,29})$ ]] || die "$1='$2' tiene que ser un entero de yoctoNEAR sin ceros a la izquierda"; }
 near_valido() { [[ $2 =~ ^[0-9]+(\.[0-9]+)?\ NEAR$ ]] || die "$1='$2' tiene que ser '<numero> NEAR' (p. ej. '0.5 NEAR')"; }
 
-# Los topes del contrato y del operador `em`, los mismos para v1 y v2. Deja OP, TOPE_POR_PAGO, TOPE_TVL_GLOBAL, FEE_BPS,
-# MIN_AMOUNT, TOPE_TVL_OPERADOR, TOPE_TVL_POR_PAYER y SPONSOR_MAX.
+# Los topes del contrato y del operador `em`: sin argumento, los de v1 y v2 (los mismos); con `v3`, los de las decisiones
+# 372 y 373. Deja OP, TOPE_POR_PAGO, TOPE_TVL_GLOBAL, FEE_BPS, MIN_AMOUNT, TOPE_TVL_OPERADOR, TOPE_TVL_POR_PAYER y SPONSOR_MAX.
 comun_topes() {
   OP=${ARRAS_OPERATOR_ID:-em}
   [[ $OP =~ ^[a-z0-9_-]{1,32}$ ]] || die "ARRAS_OPERATOR_ID='$OP' fuera de [a-z0-9_-]{1,32} (ARRAS_E45)"
-  TOPE_POR_PAGO=${ARRAS_TOPE_POR_PAGO:-10000000}          # 10 USDC (P-6)
-  # Global 1.000 USDC: la decision del dueno del 2026-10-26 ("Tope global de 1.000"), posterior a P-6 (RESPUESTA de
-  # c0der, Q2). `new` es el techo para siempre (`set_caps` solo baja).
-  TOPE_TVL_GLOBAL=${ARRAS_TOPE_TVL_GLOBAL:-1000000000}
+  if [ "${1:-}" = v3 ]; then
+    # Arras v3, las decisiones 372 y 373 del dueno (2026-12-17): "1000 USDC por pago, sin tope por pagador, global
+    # 10000 USDC"; la 373 confirmo los 1.000 por pago.
+    TOPE_POR_PAGO=${ARRAS_TOPE_POR_PAGO:-1000000000}        # 1.000 USDC
+    TOPE_TVL_GLOBAL=${ARRAS_TOPE_TVL_GLOBAL:-10000000000}   # 10.000 USDC
+    # El operador llega al global, como en v1 y v2: su techo queda fijo en register_operator.
+    TOPE_TVL_OPERADOR=${ARRAS_TOPE_TVL_OPERADOR:-$TOPE_TVL_GLOBAL}
+    # Sin tope por pagador: el contrato no tiene un "sin tope" (`cabe` compara siempre, escrow-v2/src/authorize.rs), asi
+    # que es el del operador y E08 nunca corta antes que E09 y E10. Contra un payer que llene solo el TVL, el operador
+    # exige ticket: mainnet-v2.sh no deja registrarlo sin ticket con este tope.
+    TOPE_TVL_POR_PAYER=${ARRAS_TOPE_TVL_POR_PAYER:-$TOPE_TVL_OPERADOR}
+  else
+    TOPE_POR_PAGO=${ARRAS_TOPE_POR_PAGO:-10000000}          # 10 USDC (P-6)
+    # Global 1.000 USDC: la decision del dueno del 2026-10-26 ("Tope global de 1.000"), posterior a P-6 (RESPUESTA de
+    # c0der, Q2). `new` es el techo para siempre (`set_caps` solo baja).
+    TOPE_TVL_GLOBAL=${ARRAS_TOPE_TVL_GLOBAL:-1000000000}
+    # Por operador tambien 1.000: su techo queda fijo en register_operator (admin.rs:35; update_operator solo lo baja,
+    # admin.rs:88-96, E42), asi que un parametro tecnico no recorta el tope del dueno; el owner lo puede bajar.
+    TOPE_TVL_OPERADOR=${ARRAS_TOPE_TVL_OPERADOR:-1000000000}
+    TOPE_TVL_POR_PAYER=${ARRAS_TOPE_TVL_POR_PAYER:-20000000} # 20 USDC
+  fi
   FEE_BPS=${ARRAS_FEE_BPS:-1300}
   MIN_AMOUNT=${ARRAS_MIN_AMOUNT:-10000}                   # 0,01 USDC (F-7); el owner lo mueve en los dos sentidos
-  # Por operador tambien 1.000: su techo queda fijo en register_operator (admin.rs:35; update_operator solo lo baja,
-  # admin.rs:88-96, E42), asi que un parametro tecnico no recorta el tope del dueno; el owner lo puede bajar.
-  TOPE_TVL_OPERADOR=${ARRAS_TOPE_TVL_OPERADOR:-1000000000}
-  TOPE_TVL_POR_PAYER=${ARRAS_TOPE_TVL_POR_PAYER:-20000000} # 20 USDC
   SPONSOR_MAX=${ARRAS_SPONSOR_MAX_POR_PAYER:-20000000000000000000000} # 0,02 NEAR
   for v in TOPE_POR_PAGO TOPE_TVL_GLOBAL FEE_BPS MIN_AMOUNT TOPE_TVL_OPERADOR TOPE_TVL_POR_PAYER; do entero "$v" "${!v}"; done
   yocto_valido ARRAS_SPONSOR_MAX_POR_PAYER "$SPONSOR_MAX"
+}
+# v3 en mainnet sale con los topes de las decisiones 372 y 373 y nada mas: ninguno se cambia por variable (`new` es el
+# techo para siempre y register_operator el del operador). En testnet, si (el ensayo).
+comun_topes_v3_mainnet() {
+  local v
+  for v in ARRAS_TOPE_POR_PAGO ARRAS_TOPE_TVL_GLOBAL ARRAS_TOPE_TVL_OPERADOR ARRAS_TOPE_TVL_POR_PAYER ARRAS_FEE_BPS ARRAS_MIN_AMOUNT ARRAS_SPONSOR_MAX_POR_PAYER ARRAS_OPERATOR_ID; do
+    [ -z "${!v:-}" ] || die "$v vino fijada: en mainnet los topes de v3 son los de las decisiones 372 y 373 (arras-comun.sh) y no se cambian por variable"
+  done
 }
 # Las relaciones entre los topes (despues de validar los montos de NEAR de cada script, como antes en mainnet.sh).
 comun_topes_coherentes() {
@@ -199,11 +220,15 @@ sanitizar() {
 }
 
 # Una transaccion de near. En seco la imprime y sigue; en real la corre sin terminal (si near pidiera algo, falla en
-# vez de colgarse), filtra la salida, anota el Transaction ID en $TXS y aborta si near falla.
+# vez de colgarse), filtra la salida, anota el Transaction ID en $TXS y aborta si near falla. Deja la salida filtrada en
+# ULTIMA_SALIDA y el exit en TX_RC; con TX_PUEDE_FALLAR=1 un exit distinto de 0 no aborta (lo mira quien llama: una tx
+# que TIENE que fallar).
 tx() {
   local etiqueta=$1 salida rc id
   shift
   printf '\n+ near %s\n' "$*"
+  TX_RC=0
+  ULTIMA_SALIDA=""
   if ! real; then
     echo "  [en seco: no se ejecuta]"
     return 0
@@ -212,12 +237,14 @@ tx() {
   salida=$(NO_COLOR=1 near "$@" </dev/null 2>&1)
   rc=$?
   set -e
-  printf '%s\n' "$salida" | sanitizar | tail -n 25
+  ULTIMA_SALIDA=$(printf '%s\n' "$salida" | sanitizar)
+  printf '%s\n' "$ULTIMA_SALIDA" | tail -n 25
   id=$(printf '%s\n' "$salida" | sed "s/${ESC}\[[0-9;]*m//g" | awk '/Transaction ID:/ { print $NF }' | tail -1)
   if [ -n "$id" ]; then
     printf '%s\t%s\t%s\n' "$(date -u +%FT%TZ)" "$etiqueta" "$id" >>"$TXS"
   fi
-  [ "$rc" -eq 0 ] || die "near fallo en '$etiqueta' (exit $rc)"
+  TX_RC=$rc
+  [ "$rc" -eq 0 ] || [ "${TX_PUEDE_FALLAR:-0}" = 1 ] || die "near fallo en '$etiqueta' (exit $rc)"
 }
 
 # --- lecturas por RPC (solo en real) ----------------------------------------------------------------------------------

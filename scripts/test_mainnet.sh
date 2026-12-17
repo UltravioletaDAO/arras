@@ -194,8 +194,9 @@ v1_listo_testnet() {
 wasm_falsa() { printf 'wasm de prueba source_code_snapshot git+https://github.com/UltravioletaDAO/arras?rev=%s fin' "${2:-$REV}" >"$1"; }
 
 # --- casos ----------------------------------------------------------------------------------------------------------
-# ARRAS_TEST_SOLO=v2 corre solo los de scripts/mainnet-v2.sh (las mutaciones de ese script); por defecto, todos.
-if [ "${ARRAS_TEST_SOLO:-}" != v2 ]; then
+# ARRAS_TEST_SOLO=v2 corre solo los de scripts/mainnet-v2.sh, v2 y v3 (las mutaciones de ese script), y =v3 solo los de
+# v3; por defecto, todos.
+if [ -z "${ARRAS_TEST_SOLO:-}" ]; then
 # T01 en seco por defecto: todo sale bien, no llama a near ni al RPC y muestra los comandos con los topes de P-6.
 nuevo t01; ARGS=(todo); correr
 sale 0; sin_red; dice "EN SECO"; dice "[en seco: no se ejecuta]"
@@ -785,6 +786,7 @@ desde_foto() {
 }
 TICKET_PEM_M="home/.arras-despliegue/mainnet/$P_MAIN/v2/em-ticket-v2.pem"
 
+if [ "${ARRAS_TEST_SOLO:-}" != v3 ]; then
 # --- en seco ------------------------------------------------------------------------------------------------------------
 # V01 todo en seco: sin red; v2 en v2.<padre> con los topes de v1, el operador em con capturer y arbitro nuevos, el plazo
 # de 7 dias y el ticket; las FunctionCall keys acotadas a v2; cada firma por un pipe (nada del llavero en linea).
@@ -1282,6 +1284,260 @@ sale 0; if grep -q "CLAVE-SECRETA" "$STUB/curl-args.log"; then mal "el RPC priva
 nuevo vn28b; ARGS=(--mainnet-ok verificar); correr ARRAS_RPC="$RPC_PRIV"
 if grep -q "CLAVE-SECRETA" "$STUB/curl-args.log" 2>/dev/null; then mal "v1: el RPC privado quedo en los argumentos de curl"; else ok; fi
 if [ -s "$STUB/curl-args.log" ]; then ok; else mal "v1 no consulto el RPC (el caso no prueba nada)"; fi
+fi # ARRAS_TEST_SOLO=v3
+
+# === v3: scripts/mainnet-v3.sh (la wasm de v2 en v3.<padre>, decisiones 372 y 373) =====================================
+SCRIPT_V3=$RAIZ/scripts/mainnet-v3.sh
+REVPP=40eba87e9d4fb76e75e4292c9ea68feb07a58272
+nuevo3() { nuevo "$1"; CORRE=$SCRIPT_V3; }
+desde_foto3() { desde_foto "$@"; CORRE=$SCRIPT_V3; }
+T3=(ARRAS_RED=testnet ARRAS_PADRE=$P2T ARRAS_FONDEO=$HUBT)
+wpp() { wasm_falsa "$STUB/wpp.wasm" "${1:-$REVPP}"; WPPSHA=$(shasum -a 256 "$STUB/wpp.wasm" | cut -c1-64); }
+real_main3() {
+  correr ARRAS_RPC="$RPC_PRIV" ARRAS_V2_WASM="$STUB/w2.wasm" ARRAS_V2_WASM_SHA256="$W2SHA" ARRAS_V3_PP_WASM="$STUB/wpp.wasm" \
+    ARRAS_V3_PP_WASM_SHA256="$WPPSHA" ${OSSL:+ARRAS_OPENSSL=$OSSL} "$@"
+}
+real_test3() {
+  correr ARRAS_RED=testnet ARRAS_PADRE="$P2T" ARRAS_FONDEO="$HUBT" ARRAS_FONDEO_ARCHIVO="$STUB/hub.json" ARRAS_V2_WASM="$STUB/w2.wasm" \
+    ARRAS_V2_WASM_SHA256="$W2SHA" ARRAS_V3_PP_WASM="$STUB/wpp.wasm" ARRAS_V3_PP_WASM_SHA256="$WPPSHA" ${OSSL:+ARRAS_OPENSSL=$OSSL} "$@"
+}
+V3="v3.$P_MAIN"
+PP3="payment-proof-v3.$P_MAIN"
+TICKET_PEM_M3="home/.arras-despliegue/mainnet/$P_MAIN/v3/em-ticket-v3.pem"
+
+# --- en seco ------------------------------------------------------------------------------------------------------------
+# V3D LOS TOPES DE LA DECISION: new con 1.000 USDC por pago (decision 373) y 10.000 de TVL global (372); el operador em
+# hasta el global y SIN tope por pagador (el del operador), con ticket; fee 1300 y lo demas de v2. En v3.<padre>, que
+# crea el padre, con sus propias cuentas; v2 no se toca.
+nuevo3 v3d; ARGS=(todo); correr
+sale 0; sin_red; dice "== Arras v3 mainnet"
+dice "\"token\":\"$USDC_MAIN\",\"tope_por_pago\":\"1000000000\",\"tope_tvl_global\":\"10000000000\""
+dice '"tope_tvl_operador":"10000000000","tope_tvl_por_payer":"10000000000","sponsor_max_por_payer":"20000000000000000000000"'
+dice '"ticket_pubkey":"<ticket_pubkey'; dice '"fee_bps":1300,"fee_recipient":"em-fees.arras-escrow.near","min_amount":"10000"'
+dice '"capturers":["em-capturer-v3.arras-escrow.near"]'; dice '"arbiter":"em-arbiter-v3.arras-escrow.near","arbiter_window_ns":"604800000000000"'
+dice "account create-account fund-myself $V3 3.930 NEAR autogenerate-new-keypair save-to-legacy-keychain sign-as $P_MAIN"
+dice "contract deploy $V3 use-file"; dice "account delete-keys $V3 public-keys"
+dice "grant-function-call-access --allowance 0.15 NEAR --contract-account-id $V3 --function-names refund, release, withdraw_for"
+dice "grant-function-call-access --allowance 0.1 NEAR --contract-account-id $V3 --function-names resolve_dispute"
+dice "NEAR_ESCROW_CONTRACTS_MAINNET=v1.$P_MAIN,v2.$P_MAIN,$V3"
+no_dice "send-near $V3"; no_dice "contract deploy v2."; no_dice "delete-keys v2."; no_dice "v2-reserva"
+# V3D2 el plan: el presupuesto que cita el runbook (docs/MAINNET.md, 10.3), con lo que dicen los topes.
+nuevo3 v3d2; ARGS=(plan); correr
+sale 0; sin_red; dice "new: tope_por_pago 1000000000, tope_tvl_global 10000000000 (unidades de 6 decimales; los de las decisiones 372 y 373)"
+dice "tope_tvl_operador 10000000000, tope_tvl_por_payer 10000000000"; dice "ticket si"
+dice "= todo      lo que sale del hub en todo (deploy, operador, llaves)                                4.31425 NEAR"
+dice "= humo      lo que el hub necesita para el humo                                                   0.27925 NEAR"
+dice "= p-proof   lo que el hub necesita para el verificador                                            1.41100 NEAR"
+dice "= total     todo + humo + payment-proof                                                           6.00450 NEAR"
+# V3D3 sin tope por pagador, el operador exige ticket: ARRAS_V3_TICKET=no aborta (en las dos redes); con un tope por
+# pagador menor que el del operador (testnet) se puede sin ticket; v2 (20 USDC por payer) sigue pudiendo.
+nuevo3 v3d3; ARGS=(plan); correr ARRAS_V3_TICKET=no
+sale_mal; sin_red; dice "ARRAS_V3_TICKET vino fijada"
+nuevo3 v3d3b; ARGS=(plan); correr ARRAS_V3_TICKET=no ARRAS_RED=testnet ARRAS_PADRE=$P2T ARRAS_FONDEO=$HUBT
+sale_mal; dice "sin tope por pagador"
+nuevo3 v3d3c; ARGS=(plan); correr ARRAS_V3_TICKET=no ARRAS_RED=testnet ARRAS_PADRE=$P2T ARRAS_FONDEO=$HUBT ARRAS_TOPE_TVL_POR_PAYER=20000000
+sale 0; dice "tope_tvl_por_payer 20000000"; dice "ticket no"
+nuevo2 v3d3d; ARGS=(plan); correr ARRAS_V2_TICKET=no
+sale 0; dice "ticket no"
+# V3D4 en mainnet ningun tope de v3 se cambia por variable (en seco tampoco: el plan mostraria otro contrato).
+for caso in ARRAS_TOPE_POR_PAGO=100000000 ARRAS_TOPE_POR_PAGO=1000000000 ARRAS_TOPE_TVL_GLOBAL=1000000000 \
+  ARRAS_TOPE_TVL_OPERADOR=1000000000 ARRAS_TOPE_TVL_POR_PAYER=20000000 ARRAS_FEE_BPS=1000 ARRAS_MIN_AMOUNT=1 \
+  ARRAS_SPONSOR_MAX_POR_PAYER=0 ARRAS_OPERATOR_ID=emx; do
+  nuevo3 "v3d4-${caso%%=*}-${caso#*=}"; ARGS=(plan); correr "$caso"
+  sale_mal; sin_red; dice "${caso%%=*} vino fijada"
+done
+# V3D5 en testnet si (el ensayo), con las mismas guardas de coherencia.
+nuevo3 v3d5; ARGS=(plan); correr ARRAS_RED=testnet ARRAS_PADRE=$P2T ARRAS_FONDEO=$HUBT ARRAS_TOPE_POR_PAGO=100000000
+sale 0; dice "new: tope_por_pago 100000000, tope_tvl_global 10000000000"
+nuevo3 v3d5b; ARGS=(plan); correr ARRAS_RED=testnet ARRAS_PADRE=$P2T ARRAS_FONDEO=$HUBT ARRAS_TOPE_TVL_GLOBAL=500000000
+sale_mal; dice "no puede ser menor que el tope por pago"
+# V3D6 los parametros de cuentas y operador de v3 son ARRAS_V3_*: un ARRAS_V2_* aborta (no se ignora en silencio); y v2
+# no lee los de v3.
+nuevo3 v3d6; ARGS=(plan); correr ARRAS_V2_CAPTURER=em-capturer-v2.$P_MAIN
+sale_mal; dice "ARRAS_V2_CAPTURER es de v2: en v3 es ARRAS_V3_CAPTURER"
+nuevo3 v3d6b; ARGS=(plan); correr ARRAS_V2_TICKET=no
+sale_mal; dice "ARRAS_V2_TICKET es de v2"
+nuevo3 v3d6c; ARGS=(plan); correr "${T3[@]}" ARRAS_V3_CAPTURER=cap3.$P2T ARRAS_V3_VENTANA_ARBITRO=86400
+sale 0; dice "capturer cap3.$P2T"; dice "plazo 86400 s"
+nuevo2 v3d6d; ARGS=(plan); correr ARRAS_V3_CAPTURER=cap3.$P_MAIN
+sale 0; dice "capturer em-capturer-v2.$P_MAIN"
+nuevo3 v3d6e; ARGS=(plan); correr "${T3[@]}" ARRAS_V3_VENTANA_ARBITRO=59
+sale_mal; dice "ARRAS_V3_VENTANA_ARBITRO=59 fuera de"
+# V3D7 una cuenta por rol: ninguna cuenta de v2 (el contrato, su capturer, su arbitro, su agente, su worker ni su
+# verificador) puede tener un rol de v3; el verificador es hija directa del padre. En testnet: en mainnet esas variables
+# ni se aceptan (V3D9). Las cuentas del humo de v3 son ARRAS_V3_HUMO_*: las de v2 abortan.
+for caso in "ARRAS_V3_CAPTURER=v2.$P2T roles" "ARRAS_V3_CAPTURER=em-capturer-v2.$P2T roles" "ARRAS_V3_ARBITRO=em-arbiter-v2.$P2T roles" \
+  "ARRAS_V3_HUMO_AGENTE=agent-v2.$P2T roles" "ARRAS_V3_HUMO_WORKER=worker-v2.$P2T roles" "ARRAS_V3_HUMO_WORKER=v2.$P2T roles" \
+  "ARRAS_V3_PAYMENT_PROOF=payment-proof.$P2T roles" "ARRAS_V3_PAYMENT_PROOF=em-fees.$P2T roles" \
+  "ARRAS_V3_PAYMENT_PROOF=x.payment-proof-v3.$P2T hija" "ARRAS_V3_ARBITRO=payment-proof-v3.$P2T roles" \
+  "ARRAS_HUMO_AGENTE=agent-v3.$P2T humo" "ARRAS_HUMO_WORKER=worker-v3.$P2T humo"; do
+  set -- $caso
+  nuevo3 "v3d7-${1%%=*}-$2"; ARGS=(plan); correr "${T3[@]}" "$1"
+  sale_mal; sin_red
+  n=${1%%=*}
+  case "$2" in hija) dice "hija directa" ;; roles) dice "aparece en dos roles" ;; humo) dice "$n es de v2: en v3 es ARRAS_V3_${n#ARRAS_}" ;; esac
+done
+nuevo3 v3d7b; ARGS=(plan); correr "${T3[@]}" ARRAS_V3_HUMO_AGENTE=ag3.$P2T ARRAS_V3_HUMO_WORKER=wk3.$P2T
+sale 0; dice "humo: agente ag3.$P2T"; dice "worker wk3.$P2T"
+nuevo2 v3d7c; ARGS=(plan); correr ARRAS_V3_HUMO_AGENTE=ag3.$P_MAIN
+sale 0; dice "humo: agente agent-v2.$P_MAIN"
+# V3D9 en mainnet el padre, las cuentas y el operador de v3 son los del runbook: ninguna variable los cambia.
+for caso in ARRAS_FEE_RECIPIENT=em-fees.$P_MAIN ARRAS_V3_CAPTURER=em-capturer-v3.$P_MAIN ARRAS_V3_ARBITRO=arb3.$P_MAIN \
+  ARRAS_V3_PAYMENT_PROOF=pp3.$P_MAIN ARRAS_V3_VENTANA_ARBITRO=604800 ARRAS_V3_TICKET=si; do
+  nuevo3 "v3d9-${caso%%=*}"; ARGS=(plan); correr "$caso"
+  sale_mal; sin_red; dice "${caso%%=*} vino fijada"
+done
+nuevo3 v3d9b; ARGS=(plan); correr ARRAS_PADRE=$P_DUENO
+sale_mal; sin_red; dice "en mainnet v3 es hija de arras-escrow.near"
+# V3D8 el humo: un pago de 0,10 con ticket (y la disputa de 0,10); el verificador, en seco, dice que tiene que devolver.
+nuevo3 v3d8; ARGS=(humo); correr
+sale 0; sin_red; dice "ft_transfer_call json-args {\"receiver_id\":\"$V3\",\"amount\":\"200000\""
+dice '\"action\":\"budget\",\"operator_id\":\"em\",\"agent\":\"agent-v3.arras-escrow.near\",\"tope_por_pago\":\"100000\",\"tope_diario\":\"200000\",\"operator_ticket\"'
+dice "authorize_from_budget json-args {\"owner\":\"$FONDEO\",\"operator_id\":\"em\",\"receiver\":\"worker-v3.$P_MAIN\",\"amount\":\"100000\""
+dice '"to_receiver":"0","to_payer":"100000"'; dice "sign-as em-arbiter-v3.$P_MAIN"
+nuevo3 v3d8b; ARGS=(payment-proof); correr
+sale 0; sin_red; dice "account create-account fund-myself $PP3 1.4 NEAR"
+dice "contract deploy $PP3 use-file"; dice 'with-init-call new json-args {"escrow":"v3.arras-escrow.near"}'
+dice "verify_feedback_proof json-args {\"client\":\"$FONDEO\",\"proof\":\"<payment_id de humo-pago>\"}"
+dice "{\"context\":\"em\",\"counterparty\":\"worker-v3.$P_MAIN\",\"role\":\"receiver\",\"weight\":\"100000\"}"
+dice "ERC8004_ARV_E13"; dice "account delete-keys $PP3 public-keys"
+nuevo2 v3d8c; ARGS=(payment-proof); correr
+sale_mal; dice "el paso payment-proof es de v3"
+
+# --- en real, contra la cadena de mentira (el ticket es obligatorio en v3: sin OpenSSL 3 no corren) ---------------------
+if [ "$TK" = si ]; then
+# V3R01 todo en mainnet: el padre crea v3 con lo del deploy, la wasm del pin, new con los topes de la decision, em con
+# ticket y sin tope por pagador, capturer y arbitro con UNA FunctionCall key para v3, y v3 sin llaves. v2 no se toca y
+# su llave de SSM (v2-reserva) no se lee. Ninguna llave privada en la salida.
+nuevo3 v3r01; cadena mainnet; wasm2; wpp; ARGS=(--mainnet-ok todo); real_main3
+sale 0; sin_privadas; dice "OK: view_access_key_list de $V3 vacio"; dice "OK: NEP-330 de $V3: git+https://github.com/UltravioletaDAO/arras?rev=$REV2"
+dice "OK: get_config de $V3 = arras-v2, owner owner.$P_MAIN, guardian guardian.$P_MAIN, token $USDC_MAIN, topes 1000000000 / 10000000000, sin pausa"
+es ".cuentas[\"$V3\"].code" "$W2SHA"; es ".cuentas[\"$V3\"].keys | length" 0
+es ".cuentas[\"$V3\"].contrato.config.tope_por_pago" 1000000000; es ".cuentas[\"$V3\"].contrato.config.tope_tvl_global" 10000000000
+es ".cuentas[\"$V3\"].contrato.operators.em.tope_tvl_operador" 10000000000; es ".cuentas[\"$V3\"].contrato.operators.em.tope_tvl_por_payer" 10000000000
+es ".cuentas[\"$V3\"].contrato.operators.em.fee_bps" 1300; es ".cuentas[\"$V3\"].contrato.operators.em.min_amount" 10000
+es ".cuentas[\"$V3\"].contrato.operators.em.capturers | join(\",\")" "em-capturer-v3.$P_MAIN"
+es ".cuentas[\"$V3\"].contrato.operators.em.arbiter" "em-arbiter-v3.$P_MAIN"
+es ".cuentas[\"$V3\"].contrato.operators.em.sponsor_pool" 100000000000000000000000
+es ".cuentas[\"$V3\"].contrato.operators.em.ticket_pubkey" "ed25519:$("$OSSL" pkey -in "$STUB/$TICKET_PEM_M3" -pubout -outform DER | tail -c 32 | python3 -I -c '
+import sys
+a = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+b = sys.stdin.buffer.read(); n = int.from_bytes(b, "big"); s = ""
+while n: n, r = divmod(n, 58); s = a[r] + s
+print(s)')"
+es ".cuentas[\"em-capturer-v3.$P_MAIN\"].keys | map(.access_key.permission.FunctionCall | .receiver_id + \":\" + (.method_names | sort | join(\",\"))) | join(\" \")" "$V3:refund,release,withdraw_for"
+es ".cuentas[\"em-arbiter-v3.$P_MAIN\"].keys | map(.access_key.permission.FunctionCall | .receiver_id + \":\" + (.method_names | join(\",\"))) | join(\" \")" "$V3:resolve_dispute"
+es ".usdc.registradas | index(\"$V3\") != null" true
+es ".cuentas[\"v2.$P_MAIN\"].keys | length" 1; es ".cuentas[\"v2.$P_MAIN\"].code" "$(printf '0%.0s' {1..64})"
+if grep -qF -- "--name /arras/mainnet/v2-reserva" "$STUB/aws.log"; then mal "leyo la llave de v2 (v2-reserva) de SSM"; else ok; fi
+for rol in fondeo padre owner; do
+  if grep -qF -- "--name /arras/mainnet/$rol --with-decryption" "$STUB/aws.log"; then ok; else mal "no leyo /arras/mainnet/$rol de SSM"; fi
+done
+if [ -n "$(find "$STUB/$TICKET_PEM_M3" -perm 600 2>/dev/null)" ]; then ok; else mal "la llave del ticket de v3 no quedo en modo 600"; fi
+foto todo-main3
+# V3R02 un segundo todo no manda ninguna tx.
+CASO=v3r02; antes=$(n_tx); ARGS=(--mainnet-ok todo); real_main3
+sale 0; if [ "$(n_tx)" = "$antes" ]; then ok; else mal "el segundo todo de v3 mando $(( $(n_tx) - antes )) tx"; fi
+# V3R03 el humo: un pago de 0,10 con ticket liberado (0,087 al worker, 0,013 a em-fees) y la disputa de 0,10 devuelta
+# entera al hub.
+CASO=v3r03; ARGS=(--mainnet-ok humo); real_main3
+sale 0; sin_privadas
+es ".cuentas[\"$V3\"].contrato.payments | map(.status) | sort | join(\",\")" "Released,Resolved"
+es ".cuentas[\"$V3\"].contrato.payments | map(select(.status == \"Released\") | .released) | join(\"\")" 100000
+es ".cuentas[\"$V3\"].contrato.payments | map(select(.status == \"Resolved\") | .refunded) | join(\"\")" 100000
+es ".usdc.saldos[\"worker-v3.$P_MAIN\"]" 87000; es ".usdc.saldos[\"em-fees.$P_MAIN\"]" 13000
+es ".usdc.saldos[\"$FONDEO\"]" 3857303; es ".usdc.saldos[\"$V3\"]" 0
+dice "--name '/arras/mainnet/humo-agente-v3' --type SecureString"; dice "--name '/arras/mainnet/humo-worker-v3' --type SecureString"
+foto humo-main3
+# V3N01 el verificador antes del humo: aborta antes de crear nada.
+desde_foto3 todo-main3 v3n01; antes=$(n_tx); ARGS=(--mainnet-ok payment-proof); real_main3
+sale_mal; dice "corre humo antes"; if [ "$(n_tx)" = "$antes" ]; then ok; else mal "el verificador sin humo mando tx"; fi
+es ".cuentas[\"$PP3\"]" null
+# V3R04 payment-proof: el padre lo crea, deploy + new({"escrow": v3}), codigo y NEP-330 del pin; su humo devuelve la
+# otra parte del pago liberado y falla con E13 en la disputa; recien entonces se borra su llave.
+desde_foto3 humo-main3 v3r04; ARGS=(--mainnet-ok payment-proof); real_main3
+sale 0; sin_privadas; es ".cuentas[\"$PP3\"].code" "$WPPSHA"; es ".cuentas[\"$PP3\"].keys | length" 0
+es ".cuentas[\"$PP3\"].verificador.escrow" "$V3"
+dice "OK: verify_feedback_proof($FONDEO, "; dice "{\"context\":\"em\",\"counterparty\":\"worker-v3.$P_MAIN\",\"role\":\"receiver\",\"weight\":\"100000\"}"
+dice "falla con ERC8004_ARV_E13"; dice "OK: view_access_key_list de $PP3 vacio"; dice "OK: NEP-330 de $PP3: git+https://github.com/UltravioletaDAO/arras?rev=$REVPP"
+dice "OK: get_config de $PP3 = {\"contract\":\"erc8004-arras-verifier\",\"escrow\":\"$V3\""
+if grep -n "verify_feedback_proof" "$STUB/near.log" | tail -1 | cut -d: -f1 | { read -r v; d=$(grep -n "delete-keys $PP3" "$STUB/near.log" | cut -d: -f1); [ -n "$v" ] && [ -n "$d" ] && [ "$v" -lt "$d" ]; }; then ok; else mal "el borrado de la llave del verificador no fue despues de su humo"; fi
+foto pp-main3
+# V3R05 un segundo payment-proof no manda nada; verificar despues: solo lectura y el verificador listo.
+CASO=v3r05; antes=$(n_tx); ARGS=(--mainnet-ok payment-proof); real_main3
+sale 0; dice "ya listo: $PP3"; if [ "$(n_tx)" = "$antes" ]; then ok; else mal "el segundo payment-proof mando tx"; fi
+desde_foto3 pp-main3 v3r05b; ARGS=(--mainnet-ok verificar); real_main3
+sale 0; sin_near_tx; dice "OK: $PP3 con la wasm del pin"; if [ -f "$STUB/aws.log" ]; then mal "verificar leyo SSM"; else ok; fi
+# V3R05c ya terminado, payment-proof no necesita los pagos del humo (se compactan ~9 dias despues): sigue en 0.
+desde_foto3 pp-main3 v3r05c; antes=$(n_tx)
+jq '.cuentas["'"$V3"'"].contrato.payments = {}' "$STUB/cadena.json" >"$STUB/c.json" && mv "$STUB/c.json" "$STUB/cadena.json"
+ARGS=(--mainnet-ok payment-proof); real_main3
+sale 0; dice "ya listo: $PP3"; if [ "$(n_tx)" = "$antes" ]; then ok; else mal "payment-proof terminado mando tx"; fi
+# V3R06 secretos: una linea por llave viva nueva de v3 (y la del ticket); las de v3 y del verificador, borradas en
+# cadena, solo se borran del disco; nada de v2-reserva.
+desde_foto3 pp-main3 v3r06; ARGS=(--mainnet-ok secretos); real_main3
+sale 0; sin_privadas
+dice "--name '/arras/mainnet/em-capturer-v3' --type SecureString"; dice "--name '/arras/mainnet/em-arbiter-v3' --type SecureString"
+dice "--name '/arras/mainnet/humo-agente-v3' --type SecureString"; dice "--name '/arras/mainnet/humo-worker-v3' --type SecureString"
+dice "--name '/arras/mainnet/em-ticket-v3' --type SecureString"; no_dice "v2-reserva"
+dice "# v3 ($V3): sus llaves se borraron en cadena"; dice "# payment-proof ($PP3): sus llaves se borraron en cadena"
+dice "rm '$STUB/home/.near-credentials/mainnet/$PP3/"; dice "rm '$STUB/home/.near-credentials/mainnet/$V3/"
+if [ "$(grep -c 'put-parameter' "$STUB/out")" = 5 ]; then ok; else mal "secretos de v3 subio $(grep -c 'put-parameter' "$STUB/out") llaves"; fi
+# V3N02 si el humo del verificador no devuelve lo esperado, su llave queda (y no se borra nada).
+desde_foto3 humo-main3 v3n02; touch "$STUB/verificador-roto"; ARGS=(--mainnet-ok payment-proof); real_main3
+sale_mal; dice "y se esperaba"; es ".cuentas[\"$PP3\"].keys | length" 1
+# V3N03 si la disputa no falla con E13 (la cadena no la rechaza), la llave queda.
+desde_foto3 humo-main3 v3n03; touch "$STUB/e13-no"; ARGS=(--mainnet-ok payment-proof); real_main3
+sale_mal; dice "tenia que fallar con ERC8004_ARV_E13"; es ".cuentas[\"$PP3\"].keys | length" 1
+# V3N04 un verificador con otro codigo no se pisa ni pierde sus llaves; otra wasm local no se despliega.
+desde_foto3 humo-main3 v3n04; ARGS=(--mainnet-ok payment-proof); antes=$(n_tx)
+jq --arg h "$(printf 'b%.0s' {1..64})" '.cuentas["'"$PP3"'"] = {"amount":"1400000000000000000000000","storage":182,"code":$h,"keys":[{"public_key":"ed25519:AAA","access_key":{"nonce":0,"permission":"FullAccess"}}]}' "$STUB/cadena.json" >"$STUB/c.json" && mv "$STUB/c.json" "$STUB/cadena.json"
+real_main3
+sale_mal; dice "no se pisa"; if [ "$(n_tx)" = "$antes" ]; then ok; else mal "mando tx sobre otro codigo"; fi
+desde_foto3 humo-main3 v3n04b; wasm_falsa "$STUB/wpp.wasm" "$(printf 'e%.0s' {1..40})"; ARGS=(--mainnet-ok payment-proof); real_main3
+sale_mal; dice "los pines son"; es ".cuentas[\"$PP3\"]" null
+# V3N07 el escrow que va a creer el verificador tiene que estar sin llaves: con una, no se crea nada.
+desde_foto3 humo-main3 v3n07; antes=$(n_tx)
+jq '.cuentas["'"$V3"'"].keys = [{"public_key":"ed25519:AAA","access_key":{"nonce":0,"permission":"FullAccess"}}]' "$STUB/cadena.json" >"$STUB/c.json" && mv "$STUB/c.json" "$STUB/cadena.json"
+ARGS=(--mainnet-ok payment-proof); real_main3
+sale_mal; dice "o tiene llaves"; es ".cuentas[\"$PP3\"]" null; if [ "$(n_tx)" = "$antes" ]; then ok; else mal "mando tx con el escrow con llave"; fi
+# V3N08 el pago liberado del humo ya no esta (compactado): aborta antes de crear el verificador.
+desde_foto3 humo-main3 v3n08
+jq '.cuentas["'"$V3"'"].contrato.payments |= with_entries(select(.value.status != "Released"))' "$STUB/cadena.json" >"$STUB/c.json" && mv "$STUB/c.json" "$STUB/cadena.json"
+ARGS=(--mainnet-ok payment-proof); real_main3
+sale_mal; dice "compactado"; es ".cuentas[\"$PP3\"]" null
+# V3N09 un verificador con la wasm del pin pero que cree en otro escrow (v2): get_config lo para y su llave queda.
+desde_foto3 humo-main3 v3n09
+jq --arg h "$WPPSHA" --arg v2 "v2.$P_MAIN" --arg r "$REVPP" '.cuentas["'"$PP3"'"] = {"amount":"1400000000000000000000000","storage":125514,"code":$h,"keys":[{"public_key":"ed25519:AAA","access_key":{"nonce":0,"permission":"FullAccess"}}],"verificador":{"escrow":$v2,"rev":$r}}' "$STUB/cadena.json" >"$STUB/c.json" && mv "$STUB/c.json" "$STUB/cadena.json"
+ARGS=(--mainnet-ok payment-proof); real_main3
+sale_mal; dice "get_config de $PP3 no es el esperado"; es ".cuentas[\"$PP3\"].keys | length" 1; no_dice "verify_feedback_proof"
+# V3N10 la llave de v3 vive solo en el llavero legacy: si falta, aborta sin buscarla en SSM (nunca va ahi).
+nuevo3 v3n10; cadena mainnet; wasm2; wpp
+for paso in fondeo cuentas usdc; do ARGS=(--mainnet-ok "$paso"); real_main3; done
+rm -f "$STUB/home/.near-credentials/mainnet/$V3.json" "$STUB/home/.near-credentials/mainnet/$V3"/*.json
+rm -f "$STUB/aws.log"; ARGS=(--mainnet-ok deploy); real_main3
+sale_mal; dice "nunca va a SSM"; if grep -q "v3-cuenta" "$STUB/aws.log" 2>/dev/null; then mal "busco la llave de v3 en SSM"; else ok; fi
+es ".cuentas[\"$V3\"].code" "$(printf '0%.0s' {1..64})"
+# V3N05 deploy de v3 sin el paso cuentas: no hay cuenta, aborta sin firmar.
+nuevo3 v3n05; cadena mainnet; wasm2; wpp; ARGS=(--mainnet-ok deploy); real_main3
+sale_mal; dice "no existe: corre el paso cuentas"; sin_near_tx
+# V3N06 cuentas en real sin la wasm del pin: no crea v3 (no manda 3,93 NEAR a una cuenta que no se puede desplegar).
+nuevo3 v3n06; cadena mainnet; wasm2; wpp; ARGS=(--mainnet-ok cuentas); real_main3 ARRAS_V2_WASM="$STUB/no-hay.wasm"
+sale_mal; dice "falta la wasm"; es ".cuentas[\"$V3\"]" null
+# V3T el ensayo de testnet: el mismo todo, humo y payment-proof con el llavero legacy y el hub de ARRAS_FONDEO_ARCHIVO.
+nuevo3 v3t; cadena testnet; wasm2; wpp; ARGS=(--testnet-ok todo); real_test3
+sale 0; sin_privadas; es ".cuentas[\"v3.$P2T\"].keys | length" 0; es ".cuentas[\"v3.$P2T\"].contrato.config.tope_tvl_global" 10000000000
+CASO=v3tb; ARGS=(--testnet-ok humo); real_test3
+sale 0; es ".usdc.saldos[\"$HUBT\"]" 3857303
+CASO=v3tc; ARGS=(--testnet-ok payment-proof); real_test3
+sale 0; es ".cuentas[\"payment-proof-v3.$P2T\"].keys | length" 0; es ".cuentas[\"payment-proof-v3.$P2T\"].verificador.escrow" "v3.$P2T"
+if [ -f "$STUB/aws.log" ]; then mal "el ensayo de v3 en testnet leyo SSM"; else ok; fi
+elif [ -n "${ARRAS_TEST_SIN_OPENSSL:-}" ]; then
+  printf '\nAVISO: sin OpenSSL 3 no corrieron los casos reales de v3 (ARRAS_TEST_SIN_OPENSSL; el ticket es obligatorio)\n'
+else
+  FALLOS=$((FALLOS + 1))
+  printf 'FALLA v3-real: sin OpenSSL 3 no corren los casos reales de v3 (el ticket es obligatorio); ARRAS_TEST_SIN_OPENSSL=1 los salta a sabiendas\n'
+fi
 
 [ "$TK" = si ] || printf '\nAVISO: sin OpenSSL 3; los casos de v2 corrieron sin ticket y la cadena no verifico firmas\n'
 
